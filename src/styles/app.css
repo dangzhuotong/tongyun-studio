@@ -5182,3 +5182,9 @@ body, html {
   line-height: 1.3;
 }
 
+
+/* Project-scoped built-in plugin management; inherits Tongyun tokens. */
+.plugin-manager{padding:24px;max-width:1120px;margin:0 auto}.plugin-manager h2{font-size:22px;margin:10px 0}.plugin-manager>p{color:var(--text-secondary);line-height:1.75}.plugin-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px;margin-top:22px}.plugin-card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:20px;min-width:0}.plugin-card-heading{display:flex;align-items:center;gap:12px}.plugin-card h3{margin:0 0 5px;font-size:15px}.plugin-card-heading span{color:var(--text-meta);font-size:12px}.plugin-toggle{display:flex;align-items:center;gap:9px;margin:22px 0 14px;font-size:13px}.plugin-card input{accent-color:var(--accent);width:16px;height:16px;flex:none}.plugin-card fieldset{border:0;border-top:1px solid var(--border);padding:12px 0 0;margin:0;display:grid;gap:12px}.plugin-card fieldset legend{padding:0 6px 0 0;color:var(--text-meta);font-size:12px}.plugin-card fieldset label{display:flex;gap:9px;align-items:center;font-size:12px}.plugin-card fieldset:disabled{opacity:.55}.plugin-manager .error-banner{flex-wrap:wrap}@media(max-width:600px){.plugin-manager{padding:16px}}
+
+.plugin-toggle small{margin-left:auto;color:var(--text-meta);font-size:11px}
+.plugin-manager{width:100%}

@@ -369,3 +369,23 @@ fn test_port_configuration() {
 
     assert_eq!(resolve_agent_port(), 9100);
 }
+
+#[test]
+fn plugin_policy_blocks_agent_start_but_preserves_host_stop_and_status(){
+    let ctx=TestContext::new();
+    let project=ctx.add_dummy_project("plugin-policy",Some(DevProfile{command:"sleep 20".into(),auto_install:Some(false),..Default::default()}));
+    let running=ctx.services.start_with_profile(&project,"sleep 20",None).unwrap();
+    assert!(running.pid.is_some());
+    ctx.store.update_plugin(&project.id,"dev",Some(false),None).unwrap();
+    for action in ["start","restart","install"] {
+        let (code,body)=http_request(ctx.port,"POST",&format!("/api/projects/{}/{action}",project.id),Some("{}"),None,None);
+        assert_eq!(code,403,"{action}: {body}");
+    }
+    assert_eq!(ctx.services.list(&project.id).unwrap()[0].pid,running.pid);
+    let (code,_)=http_request(ctx.port,"GET",&format!("/api/projects/{}",project.id),None,None,None);assert_eq!(code,200);
+    let (code,body)=http_request(ctx.port,"GET",&format!("/api/projects/{}/plugins",project.id),None,None,None);assert_eq!(code,200);
+    let dev=body["plugins"].as_array().unwrap().iter().find(|p|p["id"]=="dev").unwrap();
+    assert_eq!(dev["enabled"],false);assert!(dev["operations"].as_array().unwrap().is_empty());
+    let (code,body)=http_request(ctx.port,"GET",&format!("/api/projects/{}/plugins?plugin=git",project.id),None,None,None);assert_eq!(code,200);assert_eq!(body["plugins"].as_array().unwrap().len(),1);assert_eq!(body["plugins"][0]["id"],"git");
+    let (code,_)=http_request(ctx.port,"POST",&format!("/api/projects/{}/stop",project.id),Some("{}"),None,None);assert_eq!(code,200);
+}

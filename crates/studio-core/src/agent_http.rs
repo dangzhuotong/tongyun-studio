@@ -459,6 +459,99 @@ fn route(req: &Request, store: &WorkspaceStore, services: &ServiceManager) -> (u
     let path = req.path.split('?').next().unwrap_or("");
     let method = req.method.as_str();
 
+    if method == "GET" {
+        if let Some(raw_id) = project_route(path, "plugins") {
+            let id = url_decode(raw_id);
+            let settings = match store.plugin_settings(&id) {
+                Ok(v) => v,
+                Err(e) => return (404, json!({"ok":false,"error":e})),
+            };
+            let allowed = match store.plugin_capabilities(&id) {
+                Ok(v) => v,
+                Err(e) => return (500, json!({"ok":false,"error":e})),
+            };
+            let filter = req.path.split_once('?').and_then(|(_, query)| {
+                query
+                    .split('&')
+                    .find_map(|kv| kv.strip_prefix("plugin=").map(url_decode))
+            });
+            let plugins:Vec<Value>=crate::plugins::catalog().into_iter().filter(|p|filter.as_ref().is_none_or(|id|p.id==*id)).map(|p|{
+                let enabled=settings.overrides.get(&p.id).and_then(|o|o.enabled).unwrap_or(true);
+                let operations=allowed.iter().find(|entry|entry.id==p.id).map(|entry|entry.operations.clone()).unwrap_or_default();
+                json!({"id":p.id,"name":p.name,"version":p.version,"enabled":enabled,"operations":operations})
+            }).collect();
+            if plugins.is_empty() && filter.is_some() {
+                return (404, json!({"ok":false,"error":"插件未注册"}));
+            }
+            return (200, json!({"ok":true,"projectId":id,"plugins":plugins}));
+        }
+    }
+    // The Agent API shares the same persisted policy as desktop plugin invocation.
+    // Emergency stop/status/log operations remain host-owned and always available.
+    if method == "POST" {
+        for (suffix, permission) in [
+            ("start", "dev.start"),
+            ("restart", "dev.start"),
+            ("install", "dev.install"),
+        ] {
+            if let Some(raw_id) = project_route(path, suffix) {
+                let id = url_decode(raw_id);
+                let workspace = match store.load() {
+                    Ok(w) => w,
+                    Err(e) => return (500, json!({"ok":false,"error":e})),
+                };
+                if let Some(project) = workspace
+                    .projects
+                    .iter()
+                    .find(|p| p.id == id || p.name == id)
+                {
+                    if let Err(e) = store.require_plugin_permission(&project.id, "dev", permission)
+                    {
+                        return (403, json!({"ok":false,"error":e}));
+                    }
+                }
+            }
+        }
+        if let Some(key) = group_route(path, "start") {
+            let key = url_decode(key);
+            let workspace = match store.load() {
+                Ok(w) => w,
+                Err(e) => return (500, json!({"ok":false,"error":e})),
+            };
+            for project in workspace
+                .projects
+                .iter()
+                .filter(|p| p.dev.as_ref().and_then(|d| d.group.as_deref()) == Some(&key))
+            {
+                if let Err(e) = store.require_plugin_permission(&project.id, "dev", "dev.start") {
+                    return (403, json!({"ok":false,"error":e}));
+                }
+            }
+        }
+    }
+    if method == "PATCH" {
+        if let Some(id) = path
+            .strip_prefix("/api/projects/")
+            .filter(|id| !id.contains('/'))
+        {
+            let id = url_decode(id);
+            let workspace = match store.load() {
+                Ok(w) => w,
+                Err(e) => return (500, json!({"ok":false,"error":e})),
+            };
+            if let Some(project) = workspace
+                .projects
+                .iter()
+                .find(|p| p.id == id || p.name == id)
+            {
+                if let Err(e) = store.require_plugin_permission(&project.id, "dev", "dev.configure")
+                {
+                    return (403, json!({"ok":false,"error":e}));
+                }
+            }
+        }
+    }
+
     if method == "GET" && path == "/" {
         return (
             200,

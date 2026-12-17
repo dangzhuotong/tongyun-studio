@@ -216,7 +216,7 @@ export default function ApiPanel({
       const reqBody =
         method !== 'GET' && method !== 'HEAD' && body.trim() ? interpolate(body) : undefined;
 
-      const res = await sendHttpRequest(method, targetUrl, activeHeaders, reqBody);
+      const res = await sendHttpRequest(method, targetUrl, activeHeaders, reqBody, project?.id);
       setResponse(res);
 
       const recordedCurl = generateCurl(method, targetUrl, headers, authType, bearerToken, basicUser, basicPass, reqBody);
@@ -253,7 +253,7 @@ export default function ApiPanel({
     setSelectedHttpFile(relPath);
     setLoadingHttpFile(true);
     try {
-      const content = await readProjectFileContent(project.id, relPath);
+      const content = await readProjectFileContent(project.id, relPath, 'api');
       const lines = content.split('\n');
       let foundRequest = false;
       let inBody = false;
@@ -461,9 +461,9 @@ export default function ApiPanel({
     setSavingHttp(true);
     try {
       if (saveHttpMode === 'append') {
-        await appendProjectFile(project.id, targetPath, '\n\n' + snippet);
+        await appendProjectFile(project.id, targetPath, '\n\n' + snippet, 'api');
       } else {
-        await writeProjectFile(project.id, targetPath, snippet);
+        await writeProjectFile(project.id, targetPath, snippet, 'api');
       }
       setShowSaveHttpModal(false);
       onNotify?.(`✨ 已保存到项目用例文件：${targetPath}`);

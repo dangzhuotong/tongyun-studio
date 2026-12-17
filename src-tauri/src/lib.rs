@@ -325,7 +325,18 @@ fn generate_ai_project_context(
     id: String,
 ) -> Result<AiProjectContext, String> {
     let project = state.store.project(&id)?;
-    studio_core::generate_ai_project_context(&project)
+    let mut context = studio_core::generate_ai_project_context(&project)?;
+    let capabilities = state.store.plugin_capabilities(&id)?;
+    context.markdown.push_str("\n\n## 当前项目可用插件\n");
+    for plugin in capabilities {
+        context.markdown.push_str(&format!(
+            "- {}: {}\n",
+            plugin.id,
+            plugin.permissions.join(", ")
+        ));
+    }
+    context.markdown.push_str("仅在任务需要时查询 /api/projects/<id>/plugins?plugin=<plugin-id> 获取该插件的可用操作；未列出的插件或权限不可用。\n");
+    Ok(context)
 }
 
 #[tauri::command]
@@ -432,6 +443,15 @@ fn start_dev_group(
     group: String,
 ) -> Result<Vec<ManagedService>, String> {
     let workspace = state.store.load()?;
+    for project in workspace
+        .projects
+        .iter()
+        .filter(|p| p.dev.as_ref().and_then(|d| d.group.as_deref()) == Some(group.as_str()))
+    {
+        state
+            .store
+            .require_plugin_permission(&project.id, "dev", "dev.start")?;
+    }
     state.services.start_group(&workspace.projects, &group)
 }
 
@@ -462,7 +482,9 @@ fn dev_project_log_tail(
     id: String,
     lines: Option<u32>,
 ) -> Result<Option<String>, String> {
-    state.services.project_log_tail(&id, lines.unwrap_or(200) as usize)
+    state
+        .services
+        .project_log_tail(&id, lines.unwrap_or(200) as usize)
 }
 
 #[tauri::command]
@@ -490,6 +512,209 @@ fn append_project_file(
 ) -> Result<(), String> {
     let project = state.store.project(&id)?;
     studio_core::append_project_file(&project, &relative_path, &content)
+}
+
+fn argument<T: serde::de::DeserializeOwned>(
+    args: &serde_json::Value,
+    key: &str,
+) -> Result<T, String> {
+    serde_json::from_value(args.get(key).cloned().unwrap_or(serde_json::Value::Null))
+        .map_err(|_| format!("插件参数无效：{key}"))
+}
+#[tauri::command]
+fn get_project_plugin_settings(
+    state: tauri::State<'_, AppState>,
+    id: String,
+) -> Result<studio_core::plugins::Settings, String> {
+    state.store.plugin_settings(&id)
+}
+#[tauri::command]
+fn set_project_plugin_enabled(
+    state: tauri::State<'_, AppState>,
+    id: String,
+    plugin_id: String,
+    enabled: bool,
+) -> Result<studio_core::plugins::Settings, String> {
+    state
+        .store
+        .update_plugin(&id, &plugin_id, Some(enabled), None)
+}
+#[tauri::command]
+fn set_project_plugin_permission(
+    state: tauri::State<'_, AppState>,
+    id: String,
+    plugin_id: String,
+    permission: String,
+    granted: bool,
+) -> Result<studio_core::plugins::Settings, String> {
+    state
+        .store
+        .update_plugin(&id, &plugin_id, None, Some((&permission, granted)))
+}
+#[tauri::command]
+fn invoke_plugin(
+    state: tauri::State<'_, AppState>,
+    project_id: String,
+    plugin_id: String,
+    operation: String,
+    arguments: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    if arguments
+        .get("id")
+        .is_some_and(|id| id.as_str() != Some(project_id.as_str()))
+    {
+        return Err("插件参数与项目作用域不一致".into());
+    }
+    state
+        .store
+        .authorize_plugin(&project_id, &plugin_id, &operation, &arguments)?;
+    let result = match operation.as_str() {
+        "append_project_file" => serde_json::to_value(append_project_file(
+            state.clone(),
+            project_id.clone(),
+            argument(&arguments, "relativePath")?,
+            argument(&arguments, "content")?,
+        )?),
+        "create_git_commit" => serde_json::to_value(create_git_commit(
+            state.clone(),
+            project_id.clone(),
+            argument(&arguments, "message")?,
+        )?),
+        "execute_project_script" => serde_json::to_value(execute_project_script(
+            state.clone(),
+            project_id.clone(),
+            argument(&arguments, "command")?,
+        )?),
+        "execute_sql_query" => serde_json::to_value(execute_sql_query(
+            state.clone(),
+            project_id.clone(),
+            argument(&arguments, "dbPath")?,
+            argument(&arguments, "sql")?,
+        )?),
+        "get_db_tables" => serde_json::to_value(get_db_tables(
+            state.clone(),
+            project_id.clone(),
+            argument(&arguments, "dbPath")?,
+        )?),
+        "get_git_branches" => {
+            serde_json::to_value(get_git_branches(state.clone(), project_id.clone())?)
+        }
+        "get_git_changed_files" => {
+            serde_json::to_value(get_git_changed_files(state.clone(), project_id.clone())?)
+        }
+        "get_git_diff" => serde_json::to_value(get_git_diff(
+            state.clone(),
+            project_id.clone(),
+            argument(&arguments, "filePath")?,
+        )?),
+        "get_table_columns" => serde_json::to_value(get_table_columns(
+            state.clone(),
+            project_id.clone(),
+            argument(&arguments, "dbPath")?,
+            argument(&arguments, "tableName")?,
+        )?),
+        "get_table_data" => serde_json::to_value(get_table_data(
+            state.clone(),
+            project_id.clone(),
+            argument(&arguments, "dbPath")?,
+            argument(&arguments, "tableName")?,
+            argument(&arguments, "page")?,
+            argument(&arguments, "pageSize")?,
+        )?),
+        "git_commit_amend" => serde_json::to_value(git_commit_amend(
+            state.clone(),
+            project_id.clone(),
+            argument(&arguments, "message")?,
+        )?),
+        "git_create_branch" => serde_json::to_value(git_create_branch(
+            state.clone(),
+            project_id.clone(),
+            argument(&arguments, "branchName")?,
+        )?),
+        "git_discard_file" => serde_json::to_value(git_discard_file(
+            state.clone(),
+            project_id.clone(),
+            argument(&arguments, "path")?,
+        )?),
+        "git_remote_sync" => serde_json::to_value(git_remote_sync(
+            state.clone(),
+            project_id.clone(),
+            argument(&arguments, "action")?,
+        )?),
+        "git_stage_all" => serde_json::to_value(git_stage_all(state.clone(), project_id.clone())?),
+        "git_stage_file" => serde_json::to_value(git_stage_file(
+            state.clone(),
+            project_id.clone(),
+            argument(&arguments, "path")?,
+        )?),
+        "git_unstage_all" => {
+            serde_json::to_value(git_unstage_all(state.clone(), project_id.clone())?)
+        }
+        "git_unstage_file" => serde_json::to_value(git_unstage_file(
+            state.clone(),
+            project_id.clone(),
+            argument(&arguments, "path")?,
+        )?),
+        "install_project_dependencies" => serde_json::to_value(install_project_dependencies(
+            state.clone(),
+            project_id.clone(),
+        )?),
+        "open_project_file" => serde_json::to_value(open_project_file(
+            state.clone(),
+            project_id.clone(),
+            argument(&arguments, "relativePath")?,
+        )?),
+        "read_project_file_content" => serde_json::to_value(read_project_file_content(
+            state.clone(),
+            project_id.clone(),
+            argument(&arguments, "relativePath")?,
+        )?),
+        "read_project_tree" => serde_json::to_value(read_project_tree(
+            state.clone(),
+            project_id.clone(),
+            argument(&arguments, "relativeDir")?,
+        )?),
+        "restart_project_service" => serde_json::to_value(restart_project_service(
+            state.clone(),
+            project_id.clone(),
+            argument(&arguments, "serviceId")?,
+        )?),
+        "send_http_request" => serde_json::to_value(send_http_request(
+            argument(&arguments, "method")?,
+            argument(&arguments, "url")?,
+            argument(&arguments, "headers")?,
+            argument(&arguments, "body")?,
+        )?),
+        "start_project_service" => serde_json::to_value(start_project_service(
+            state.clone(),
+            project_id.clone(),
+            argument(&arguments, "command")?,
+            argument(&arguments, "profile")?,
+        )?),
+        "switch_git_branch" => serde_json::to_value(switch_git_branch(
+            state.clone(),
+            project_id.clone(),
+            argument(&arguments, "branch")?,
+        )?),
+        "update_project_auto_install" => serde_json::to_value(update_project_auto_install(
+            state.clone(),
+            project_id.clone(),
+            argument(&arguments, "autoInstall")?,
+        )?),
+        "update_project_dev" => serde_json::to_value(update_project_dev(
+            state.clone(),
+            project_id.clone(),
+            argument(&arguments, "dev")?,
+        )?),
+        "write_project_file" => serde_json::to_value(write_project_file(
+            state.clone(),
+            project_id.clone(),
+            argument(&arguments, "relativePath")?,
+            argument(&arguments, "content")?,
+        )?),
+        _ => return Err("插件操作未接入宿主".into()),
+    };
+    result.map_err(|e| e.to_string())
 }
 
 pub fn run() {
@@ -533,37 +758,13 @@ pub fn run() {
             select_project,
             remove_project,
             inspect_project,
-            read_project_tree,
-            read_project_file_content,
-            get_git_changed_files,
-            get_git_diff,
-            create_git_commit,
-            git_commit_amend,
-            git_stage_file,
-            git_unstage_file,
-            git_stage_all,
-            git_unstage_all,
-            git_discard_file,
-            git_create_branch,
-            git_remote_sync,
-            get_git_branches,
-            switch_git_branch,
-            execute_project_script,
-            send_http_request,
-            execute_sql_query,
-            get_db_tables,
-            get_table_columns,
-            get_table_data,
             detect_listening_ports,
             generate_ai_project_context,
             open_project_directory,
             open_in_terminal,
-            open_project_file,
             choose_project_directory,
-            start_project_service,
             list_project_services,
             stop_project_service,
-            restart_project_service,
             scan_dev_directory,
             import_dev_candidates,
             start_dev_group,
@@ -571,11 +772,10 @@ pub fn run() {
             dev_service_log_tail,
             dev_project_log_tail,
             open_url,
-            update_project_dev,
-            update_project_auto_install,
-            install_project_dependencies,
-            write_project_file,
-            append_project_file,
+            get_project_plugin_settings,
+            set_project_plugin_enabled,
+            set_project_plugin_permission,
+            invoke_plugin,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

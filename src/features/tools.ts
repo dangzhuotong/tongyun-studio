@@ -1,7 +1,8 @@
 import type { ToolId } from '../contracts';
 import { Terminal, Code2, Database, GitBranch } from '../components/Icons';
 
-export const toolDefinitions = [
+import {pluginRegistry,pluginIcon} from '../plugins/registry';
+const definitions = [
   {
     id: 'dev',
     label: '运行',
@@ -44,4 +45,5 @@ export const toolDefinitions = [
   },
 ] as const;
 
+export const toolDefinitions=definitions.map(tool=>({...tool,name:pluginRegistry.get(tool.id).manifest.name,label:pluginRegistry.get(tool.id).manifest.label,Icon:pluginIcon(pluginRegistry.get(tool.id).manifest)}));
 export const getTool = (id: ToolId) => toolDefinitions.find(tool => tool.id === id)!;

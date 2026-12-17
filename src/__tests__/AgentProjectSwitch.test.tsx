@@ -14,6 +14,7 @@ vi.mock('../bridge', async importOriginal => {
   return {
     ...actual,
     isDesktop: true,
+    getProjectPluginSettings: vi.fn(async (id:string)=>({projectId:id,overrides:{}})),
     getInitialAgentSession: vi.fn(actual.getInitialAgentSession),
     loadWorkspace: vi.fn(async (): Promise<Workspace> => ({ version: 1, projects, activeProjectId: 'alpha' })),
     selectProject: vi.fn(async (id: string): Promise<Workspace> => ({ version: 1, projects, activeProjectId: id })),

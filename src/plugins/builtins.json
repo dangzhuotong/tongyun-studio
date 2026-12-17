@@ -1,0 +1,244 @@
+[
+  {
+    "id": "dev",
+    "label": "运行",
+    "name": "Tongyun Dev",
+    "icon": "Terminal",
+    "short": "服务与控制台",
+    "version": "1.0.0",
+    "hostApiVersion": 1,
+    "source": "builtin",
+    "permissions": [
+      "dev.start",
+      "dev.configure",
+      "dev.install"
+    ],
+    "operations": [
+      {
+        "command": "start_project_service",
+        "permission": "dev.start"
+      },
+      {
+        "command": "restart_project_service",
+        "permission": "dev.start"
+      },
+      {
+        "command": "execute_project_script",
+        "permission": "dev.start"
+      },
+      {
+        "command": "update_project_dev",
+        "permission": "dev.configure"
+      },
+      {
+        "command": "update_project_auto_install",
+        "permission": "dev.configure"
+      },
+      {
+        "command": "install_project_dependencies",
+        "permission": "dev.install"
+      }
+    ],
+    "navigationLabel": "运行服务与终端"
+  },
+  {
+    "id": "api",
+    "label": "接口",
+    "name": "Tongyun API",
+    "icon": "Code2",
+    "short": "请求与测试",
+    "version": "1.0.0",
+    "hostApiVersion": 1,
+    "source": "builtin",
+    "permissions": [
+      "http.send",
+      "files.read",
+      "files.write"
+    ],
+    "operations": [
+      {
+        "command": "send_http_request",
+        "permission": "http.send"
+      },
+      {
+        "command": "read_project_file_content",
+        "permission": "files.read"
+      },
+      {
+        "command": "write_project_file",
+        "permission": "files.write"
+      },
+      {
+        "command": "append_project_file",
+        "permission": "files.write"
+      }
+    ],
+    "navigationLabel": "接口工作台"
+  },
+  {
+    "id": "database",
+    "label": "数据",
+    "name": "Tongyun Database",
+    "icon": "Database",
+    "short": "SQL 与模式",
+    "version": "1.0.0",
+    "hostApiVersion": 1,
+    "source": "builtin",
+    "permissions": [
+      "sqlite.read"
+    ],
+    "operations": [
+      {
+        "command": "execute_sql_query",
+        "permission": "sqlite.read"
+      },
+      {
+        "command": "get_db_tables",
+        "permission": "sqlite.read"
+      },
+      {
+        "command": "get_table_columns",
+        "permission": "sqlite.read"
+      },
+      {
+        "command": "get_table_data",
+        "permission": "sqlite.read"
+      }
+    ],
+    "navigationLabel": "数据工作台"
+  },
+  {
+    "id": "git",
+    "label": "版本",
+    "name": "Tongyun Git",
+    "icon": "GitBranch",
+    "short": "差异与提交",
+    "version": "1.0.0",
+    "hostApiVersion": 1,
+    "source": "builtin",
+    "permissions": [
+      "git.read",
+      "git.stage",
+      "git.commit",
+      "git.branch",
+      "git.sync"
+    ],
+    "operations": [
+      {
+        "command": "get_git_changed_files",
+        "permission": "git.read"
+      },
+      {
+        "command": "get_git_diff",
+        "permission": "git.read"
+      },
+      {
+        "command": "get_git_branches",
+        "permission": "git.read"
+      },
+      {
+        "command": "git_stage_file",
+        "permission": "git.stage"
+      },
+      {
+        "command": "git_unstage_file",
+        "permission": "git.stage"
+      },
+      {
+        "command": "git_stage_all",
+        "permission": "git.stage"
+      },
+      {
+        "command": "git_unstage_all",
+        "permission": "git.stage"
+      },
+      {
+        "command": "git_discard_file",
+        "permission": "git.stage"
+      },
+      {
+        "command": "create_git_commit",
+        "permission": "git.commit"
+      },
+      {
+        "command": "git_commit_amend",
+        "permission": "git.commit"
+      },
+      {
+        "command": "git_create_branch",
+        "permission": "git.branch"
+      },
+      {
+        "command": "switch_git_branch",
+        "permission": "git.branch"
+      },
+      {
+        "command": "git_remote_sync",
+        "permission": "git.sync"
+      }
+    ],
+    "navigationLabel": "版本工作台"
+  },
+  {
+    "id": "files",
+    "label": "文件",
+    "name": "Tongyun Files",
+    "icon": "FolderOpen",
+    "short": "项目文件与源码",
+    "version": "1.0.0",
+    "hostApiVersion": 1,
+    "source": "builtin",
+    "permissions": [
+      "files.read",
+      "files.write"
+    ],
+    "operations": [
+      {
+        "command": "read_project_tree",
+        "permission": "files.read"
+      },
+      {
+        "command": "read_project_file_content",
+        "permission": "files.read"
+      },
+      {
+        "command": "open_project_file",
+        "permission": "files.read"
+      },
+      {
+        "command": "write_project_file",
+        "permission": "files.write"
+      },
+      {
+        "command": "append_project_file",
+        "permission": "files.write"
+      }
+    ],
+    "navigationLabel": "项目文件"
+  },
+  {
+    "id": "agent",
+    "label": "智能体",
+    "name": "Tongyun Agent",
+    "icon": "Bot",
+    "short": "本地执行快照",
+    "version": "1.0.0",
+    "hostApiVersion": 1,
+    "source": "builtin",
+    "permissions": [
+      "agent.snapshot",
+      "agent.export"
+    ],
+    "operations": [
+      {
+        "command": "read_project_file_content",
+        "permission": "agent.snapshot"
+      },
+      {
+        "command": "write_project_file",
+        "permission": "agent.export"
+      }
+    ],
+    "navigationLabel": "智能体视界"
+  }
+]

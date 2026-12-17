@@ -10,6 +10,7 @@ vi.mock('../bridge', async importOriginal => {
   return {
     ...actual,
     isDesktop: true,
+    getProjectPluginSettings: vi.fn(async (id:string)=>({projectId:id,overrides:{}})),
     loadWorkspace: vi.fn(async (): Promise<Workspace> => ({ version: 1, projects: [project], activeProjectId: 'live-proj' })),
     inspectProject: vi.fn(async () => ({
       exists: true,

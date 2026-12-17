@@ -21,6 +21,10 @@ Tongyun Studio
 
 ---
 
+## 内置插件
+
+Files、Dev、API、Database、Git 和 Agent 由共用清单注册，按项目独立启停与授权。面板按需加载，原生操作由 Rust 宿主统一校验；状态、停止和日志保持可用。当前只支持受信任内置插件，契约见 [docs/plugins.md](docs/plugins.md)。
+
 ## 模块能力
 
 ### 1. 运行 · Tongyun Dev

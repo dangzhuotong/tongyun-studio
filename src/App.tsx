@@ -1,5 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import type { ActiveTab, AgentSessionState, AiProjectContext, Project, ProjectInspection, ToolId, Workspace } from './contracts';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import type { ActiveTab, AgentSessionState, AiProjectContext, Project, ProjectInspection, Workspace } from './contracts';
 import {
   addProject,
   chooseProjectDirectory,
@@ -22,9 +22,7 @@ import {
   Check,
   ChevronRight,
   Clock,
-  Code2,
   Copy,
-  Database,
   Folder,
   FolderOpen,
   GitBranch,
@@ -47,19 +45,11 @@ import AiContextModal from './components/AiContextModal';
 import AgentCockpit from './components/AgentCockpit';
 import { parseAgentSnapshot } from './agent-session';
 import { toolDefinitions } from './features/tools';
+import {builtInPlugins,pluginRegistry,pluginIcon} from './plugins/registry';
+import PluginPanel from './plugins/PluginPanel';
+import PluginManager from './plugins/PluginManager';
+import {useProjectPlugins} from './plugins/useProjectPlugins';
 import './styles/app.css';
-
-const panels: Record<
-  'agent' | 'files' | ToolId,
-  React.LazyExoticComponent<React.ComponentType<any>>
-> = {
-  agent: lazy(() => import('./features/AgentPanel')),
-  files: lazy(() => import('./features/FilesPanel')),
-  dev: lazy(() => import('./features/DevPanel')),
-  api: lazy(() => import('./features/ApiPanel')),
-  database: lazy(() => import('./features/DatabasePanel')),
-  git: lazy(() => import('./features/GitPanel')),
-};
 
 const emptyWorkspace: Workspace = { version: 1, projects: [], activeProjectId: null };
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -95,6 +85,8 @@ export default function App() {
 
   const project = workspace.projects.find(item => item.id === workspace.activeProjectId) ?? null;
   const projectId = project?.id ?? null;
+  const pluginHost=useProjectPlugins(projectId);
+  const agentEnabled=pluginHost.enabled('agent');
 
   const [agentSession, setAgentSession] = useState<AgentSessionState>(() =>
     getInitialAgentSession(projectId)
@@ -109,10 +101,19 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => setToast(null), 2400);
   }, []);
 
+  const navigate=(next:ActiveTab)=>{
+    if(next==='overview'||next==='plugins'||pluginHost.enabled(next))setTab(next);
+    else notify('当前项目未启用该插件，请在项目插件中开启。');
+  };
+  useEffect(()=>{
+    if(!pluginHost.loading&&tab!=='overview'&&tab!=='plugins'&&!pluginHost.enabled(tab))setTab('overview');
+    if(!pluginHost.loading&&!agentEnabled)setShowAgentCockpit(false);
+  },[tab,pluginHost.enabled,agentEnabled,pluginHost.loading]);
+
   useEffect(() => {
     // Reset session on project switch to enforce isolation
     setAgentSession(getInitialAgentSession(projectId));
-    if (!projectId || !isDesktop) return;
+    if (!projectId || !isDesktop || !agentEnabled || !pluginHost.ready) return;
 
     let cancelled = false;
     let reading = false;
@@ -122,9 +123,9 @@ export default function App() {
       try {
         let content: string;
         try {
-          content = await readProjectFileContent(projectId, '.tongyun/agent-session.json');
+          content = await readProjectFileContent(projectId, '.tongyun/agent-session.json', 'agent');
         } catch {
-          content = await readProjectFileContent(projectId, '.agent/session.json');
+          content = await readProjectFileContent(projectId, '.agent/session.json', 'agent');
         }
         const snapshot = parseAgentSnapshot(content, projectId);
         if (!cancelled) setAgentSession(snapshot);
@@ -142,7 +143,7 @@ export default function App() {
       cancelled = true;
       clearInterval(interval);
     };
-  }, [projectId]);
+  }, [projectId,agentEnabled,pluginHost.ready]);
 
   const handleExportAudit = useCallback(async () => {
     if (!project || !isDesktop) return;
@@ -164,7 +165,7 @@ export default function App() {
     ];
     const report = lines.join('\n');
     try {
-      await writeProjectFile(project.id, '.tongyun/audit-trail.md', report);
+      await writeProjectFile(project.id, '.tongyun/audit-trail.md', report, 'agent');
       notify('已导出本地记录快照至 .tongyun/audit-trail.md');
     } catch (err) {
       notify(`导出失败: ${err}`);
@@ -250,12 +251,12 @@ export default function App() {
         setSidebarCollapsed(prev => !prev);
       } else if ((e.metaKey || e.ctrlKey) && e.key === 'j') {
         e.preventDefault();
-        setShowAgentCockpit(prev => !prev);
+        if(agentEnabled)setShowAgentCockpit(prev => !prev);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [loading, busy]);
+  }, [loading, busy,agentEnabled]);
 
   async function mutate(action: () => Promise<Workspace>, onSuccess?: () => void, isForm = false) {
     if (operationLock.current || !isDesktop) return;
@@ -303,7 +304,7 @@ export default function App() {
       () => addProject(path.trim()),
       () => {
         setAdding(false);
-        setTab('overview');
+        navigate('overview');
         setFilter('');
         setRefresh(value => value + 1);
         notify('已成功添加项目');
@@ -345,7 +346,7 @@ export default function App() {
   const filtered = workspace.projects.filter(item =>
     `${item.name} ${item.path}`.toLowerCase().includes(filter.toLowerCase()),
   );
-  const Panel = tab === 'overview' ? null : panels[tab];
+  const activePlugin=tab!=='overview'&&tab!=='plugins'&&pluginHost.enabled(tab)?pluginRegistry.get(tab):null;
   const techStack = current?.result?.techStack ?? [];
   const recentCommits = current?.result?.git?.recentCommits ?? [];
 
@@ -367,7 +368,7 @@ export default function App() {
               if (sidebarCollapsed) {
                 setSidebarCollapsed(false);
               } else {
-                setTab('overview');
+                navigate('overview');
               }
             }}
             title={sidebarCollapsed ? '展开侧栏 (⌘B)' : '橦云工作台 · 回到概览'}
@@ -475,94 +476,12 @@ export default function App() {
           )}
 
           <nav className="workbench-nav" aria-label="工作区模块">
-            <button
-              type="button"
-              className={`workbench-nav-btn ${tab === 'dev' ? 'active' : ''}`}
-              onClick={() => setTab('dev')}
-              title="Tongyun Dev · 运行服务与终端"
-              aria-label="运行服务与终端"
-              aria-current={tab === 'dev' ? 'page' : undefined}
-            >
-              <Terminal size={15} />
-              <span className="workbench-nav-text">运行</span>
-            </button>
-
-            <button
-              type="button"
-              className={`workbench-nav-btn ${tab === 'api' ? 'active' : ''}`}
-              onClick={() => setTab('api')}
-              title="Tongyun API · 原生接口工作台"
-              aria-label="接口工作台"
-              aria-current={tab === 'api' ? 'page' : undefined}
-            >
-              <Code2 size={15} />
-              <span className="workbench-nav-text">接口</span>
-            </button>
-
-            <button
-              type="button"
-              className={`workbench-nav-btn ${tab === 'database' ? 'active' : ''}`}
-              onClick={() => setTab('database')}
-              title="Tongyun Database · 数据与 SQL"
-              aria-label="数据工作台"
-              aria-current={tab === 'database' ? 'page' : undefined}
-            >
-              <Database size={15} />
-              <span className="workbench-nav-text">数据</span>
-            </button>
-
-            <button
-              type="button"
-              className={`workbench-nav-btn ${tab === 'git' ? 'active' : ''}`}
-              onClick={() => setTab('git')}
-              title="Tongyun Git · 版本工作台"
-              aria-label="版本工作台"
-              aria-current={tab === 'git' ? 'page' : undefined}
-            >
-              <GitBranch size={15} />
-              <span className="workbench-nav-text">版本</span>
-            </button>
-
-            <button
-              type="button"
-              className={`workbench-nav-btn ${tab === 'files' ? 'active' : ''}`}
-              onClick={() => setTab('files')}
-              title="Tongyun Files · 项目文件与源码"
-              aria-label="项目文件与源码"
-              aria-current={tab === 'files' ? 'page' : undefined}
-            >
-              <FolderOpen size={15} />
-              <span className="workbench-nav-text">文件</span>
-            </button>
-
-            <button
-              type="button"
-              className={`workbench-nav-btn ${tab === 'overview' ? 'active' : ''}`}
-              onClick={() => setTab('overview')}
-              title="项目概览"
-              aria-label="概览"
-              aria-current={tab === 'overview' ? 'page' : undefined}
-            >
-              <LayoutGrid size={15} />
-              <span className="workbench-nav-text">概览</span>
-            </button>
-
-            <button
-              type="button"
-              className={`workbench-nav-btn ${tab === 'agent' ? 'active' : ''}`}
-              onClick={() => setTab('agent')}
-              title="智能体视界 · Agent 操作监视"
-              aria-label="智能体视界"
-              aria-current={tab === 'agent' ? 'page' : undefined}
-            >
-              <Bot size={15} />
-              <span className="workbench-nav-text">智能体</span>
-              {!sidebarCollapsed && (
-                <span className={`agent-status-tag ${agentSession.connectionStatus === 'connected' ? 'connected' : ''}`}>
-                  {agentSession.connectionStatus === 'connected' && agentSession.projectId === projectId ? '文件快照' : '未接入'}
-                </span>
-              )}
-            </button>
+            {builtInPlugins.filter(p=>pluginHost.enabled(p.manifest.id)).map(({manifest:m})=>{const Icon=pluginIcon(m);return <button key={m.id} type="button" className={`workbench-nav-btn ${tab===m.id?'active':''}`} onClick={()=>navigate(m.id)} title={`${m.name} · ${m.short}`} aria-label={m.navigationLabel} aria-current={tab===m.id?'page':undefined}>
+              <Icon size={15}/><span className="workbench-nav-text">{m.label}</span>
+              {m.id==='agent'&&!sidebarCollapsed&&<span className={`agent-status-tag ${agentSession.connectionStatus==='connected'?'connected':''}`}>{agentSession.connectionStatus==='connected'&&agentSession.projectId===projectId?'文件快照':'未接入'}</span>}
+            </button>;})}
+            <button type="button" className={`workbench-nav-btn ${tab==='overview'?'active':''}`} onClick={()=>navigate('overview')} aria-label="项目概览" aria-current={tab==='overview'?'page':undefined}><LayoutGrid size={15}/><span className="workbench-nav-text">概览</span></button>
+            <button type="button" className={`workbench-nav-btn ${tab==='plugins'?'active':''}`} onClick={()=>navigate('plugins')} aria-label="管理项目插件" aria-current={tab==='plugins'?'page':undefined}><Box size={15}/><span className="workbench-nav-text">插件</span></button>
           </nav>
         </div>
 
@@ -700,6 +619,7 @@ export default function App() {
             )}
 
             <button
+              disabled={!agentEnabled}
               className={`agent-topbar-pill ${showAgentCockpit ? 'active' : ''}`}
               onClick={() => setShowAgentCockpit(prev => !prev)}
               title={showAgentCockpit ? '收起 Agent 监视舱 (⌘J)' : '切换 Agent 监视舱 · 未接入 (⌘J)'}
@@ -714,7 +634,7 @@ export default function App() {
         {!isDesktop && (
           <div className="preview-banner">
             <span className="status-dot available" />
-            <span>浏览器演示模式 · 本机文件与命令执行已启用模拟器预览</span>
+            <span>浏览器预览 · 添加本地项目和保存设置请使用桌面版</span>
           </div>
         )}
 
@@ -808,21 +728,22 @@ export default function App() {
                 重新读取
               </button>
             </div>
-          ) : Panel ? (
-            <Suspense fallback={<div className="loading-state" role="status">正在打开工作台…</div>}>
-              <Panel
+          ) : tab==='plugins' ? (<PluginManager project={project} host={pluginHost}/>) : pluginHost.error ? (<div role="alert" className="error-state"><p>插件配置不可用：{pluginHost.error}</p><button onClick={pluginHost.reload}>重新读取插件配置</button></div>) : pluginHost.loading ? (<div role="status" className="loading-state">正在读取项目插件…</div>) : activePlugin ? (
+
+              <PluginPanel
+                plugin={activePlugin}
                 key={`${tab}:${project?.id ?? 'empty'}`}
                 project={project}
                 projects={workspace.projects}
                 inspection={current?.result}
                 session={agentSession}
-                onNavigate={(t: ActiveTab) => setTab(t)}
+                onNavigate={(t: ActiveTab) => navigate(t)}
                 onRefresh={() => setRefresh(v => v + 1)}
                 onNotify={notify}
                 onWorkspace={(next: Workspace) => setWorkspace(next)}
                 onExportAudit={handleExportAudit}
               />
-            </Suspense>
+
           ) : (
             <>
               {!project ? (
@@ -944,7 +865,7 @@ export default function App() {
                               <GitCommit size={15} className="title-icon" />
                               <h3>近期提交活动</h3>
                             </div>
-                            <button className="text-button" onClick={() => setTab('git')}>
+                            <button className="text-button" onClick={() => navigate('git')}>
                               查看完整版本 <ChevronRight size={12} />
                             </button>
                           </div>
@@ -977,11 +898,11 @@ export default function App() {
                   <span className="meta">原生内嵌 · 实时工作</span>
                 </div>
                 <div className="tools-grid">
-                  {toolDefinitions.map(tool => (
+                  {toolDefinitions.filter(tool=>pluginHost.enabled(tool.id)).map(tool => (
                     <button
                       className="tool-card"
                       key={tool.id}
-                      onClick={() => setTab(tool.id)}
+                      onClick={() => navigate(tool.id)}
                     >
                       <div className="tool-card-top">
                         <div className="tool-icon">
@@ -1028,12 +949,12 @@ export default function App() {
       {/* =====================================================================
           Column 4: Right-Side Collapsible Agent Cockpit
           ===================================================================== */}
-      {showAgentCockpit && (
+      {showAgentCockpit && agentEnabled && (
         <AgentCockpit
           project={project}
           session={agentSession}
           onClose={() => setShowAgentCockpit(false)}
-          onNavigate={(targetTab: ActiveTab) => setTab(targetTab)}
+          onNavigate={(targetTab: ActiveTab) => navigate(targetTab)}
           onNotify={notify}
           onExportAudit={handleExportAudit}
         />

@@ -2,6 +2,10 @@
 
 React 19 / TypeScript 按项目切换 Files、Dev、API、Database、Git、Agent 面板。`src/bridge.ts` 调用 Tauri 命令，`src-tauri` 负责桌面适配，`crates/studio-core` 实现本地操作。浏览器仅预览空工作区，本机操作返回桌面版要求，不生成模拟成功数据。
 
+## 插件宿主
+
+六个面板通过共用清单注册为受信任内置插件，导航和面板按需生成；项目级启停与权限保存在独立 plugins.json。Tauri 插件操作经统一代理校验，Agent HTTP 复用运行策略并提供按需能力发现。ServiceManager、状态、停止、日志归宿主，停用插件不关闭用户服务。契约与边界见 [plugins.md](plugins.md)。
+
 ## 当前实现
 
 - `WorkspaceStore` 在应用配置目录保存项目登记，不复制项目代码；移除只删除登记。
@@ -35,7 +39,6 @@ Dev 面板继承的是运行契约，不是把 tongyun-dev 仓库嵌进来，也
 
 - 独立 CLI、`~/.config/tongyun-dev/projects.toml` 和网页控制台 `:9099`（Studio 只在后台启动供外部 Agent 调用的 Agent HTTP 服务，不挂载独立 CLI、独立项目文件或 :9099 网页控制台）
 - 跨产品的完整后端协议、共享数据库、Agent 调度
-- 自动安装依赖（没有 `installing`）
 - PTY、自动应答、向进程写入输入
 - 工作台重启后恢复跨进程托管（Studio 仅持久化日志供重启后回看，不恢复历史进程生命周期）
 

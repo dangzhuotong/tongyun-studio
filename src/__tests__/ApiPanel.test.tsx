@@ -118,7 +118,8 @@ describe('ApiPanel Polish & Enhancements', () => {
       expect(bridge.appendProjectFile).toHaveBeenCalledWith(
         mockProject.id,
         'requests.http',
-        expect.stringContaining('GET http://localhost:3000/api/health')
+        expect.stringContaining('GET http://localhost:3000/api/health'),
+        'api'
       );
     });
 
@@ -141,7 +142,7 @@ describe('ApiPanel Polish & Enhancements', () => {
     fireEvent.click(httpFileBtn);
 
     await waitFor(() => {
-      expect(bridge.readProjectFileContent).toHaveBeenCalledWith(mockProject.id, 'requests.http');
+      expect(bridge.readProjectFileContent).toHaveBeenCalledWith(mockProject.id, 'requests.http', 'api');
     });
 
     // Check URL was updated from .http file content

@@ -1,6 +1,6 @@
 export type ToolId = 'dev' | 'api' | 'database' | 'git' | 'files';
 
-export type ActiveTab = 'overview' | 'agent' | ToolId;
+export type ActiveTab = 'overview' | 'plugins' | 'agent' | ToolId;
 
 export interface Project {
   id: string;

@@ -22,6 +22,7 @@
 - 命令以 package.json、Cargo.toml 和 docs/development.md 为准。
 - src/ 前端，crates/studio-core/ 本地项目与检查核心，src-tauri/ 桌面命令适配。
 - 修改接口同步 src/contracts.ts 和对应 Rust 序列化结构。
+- 内置插件契约见 docs/plugins.md；清单以 src/plugins/builtins.json 为准。新操作须经 invoke_plugin 代理，不绕过项目授权；服务停止、状态和日志保留宿主入口。
 - 完成验证 npm run check、cargo test -p studio-core、cargo check -p tongyun-studio；真实 UI 验证另记。
 
 ## 技能

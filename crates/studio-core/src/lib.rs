@@ -12,6 +12,7 @@ use std::{
 pub type Result<T> = std::result::Result<T, String>;
 
 pub mod agent_http;
+pub mod plugins;
 pub mod dev_runtime;
 pub mod processes;
 pub mod toolchain;
