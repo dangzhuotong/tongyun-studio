@@ -48,6 +48,7 @@ import Modal from './components/Modal';
 import AiContextModal from './components/AiContextModal';
 import AgentCockpit from './components/AgentCockpit';
 import { UpdateModal } from './components/UpdateModal';
+import { APP_VERSION } from './utils/version';
 import { parseAgentSnapshot } from './agent-session';
 import { toolDefinitions } from './features/tools';
 import './styles/app.css';
@@ -597,11 +598,11 @@ export default function App() {
                   type="button"
                   className="sidebar-version-badge"
                   onClick={() => setShowUpdateModal(true)}
-                  title="点击检查更新 (v0.1.0)"
+                  title={`点击检查更新 (v${APP_VERSION})`}
                   aria-label="检查更新"
                 >
                   <RefreshCw size={10} />
-                  <span>v0.1.0</span>
+                  <span>v{APP_VERSION}</span>
                 </button>
               </div>
               <div className="sidebar-footer-actions">
@@ -631,7 +632,7 @@ export default function App() {
                 type="button"
                 className="sidebar-footer-btn"
                 onClick={() => setShowUpdateModal(true)}
-                title="检查更新 (v0.1.0)"
+                title={`检查更新 (v${APP_VERSION})`}
                 aria-label="检查更新"
               >
                 <RefreshCw size={14} />
@@ -1201,7 +1202,7 @@ export default function App() {
       <UpdateModal
         isOpen={showUpdateModal}
         onClose={() => setShowUpdateModal(false)}
-        currentVersion="0.1.0"
+        currentVersion={APP_VERSION}
       />
 
       {toast && (

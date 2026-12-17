@@ -125,9 +125,10 @@ npm run tauri build      # 生产安装包
 - **公钥配置**：
   - 公钥明文固化在 `src-tauri/tauri.conf.json` 的 `plugins.updater.pubkey` 中。
   - 更新端点：`https://github.com/dangzhuotong/tongyun-studio/releases/latest/download/latest.json`。
+  - **仓库必须保持 public**：Tauri updater 的 `check()` 是匿名 GET，私有仓的 release 资产会返回 404，导致检查更新直接失败。若要改回私有，必须把 `latest.json` 与安装包迁到匿名可访问的托管位置，并同步修改 `plugins.updater.endpoints`。
 
 ### 4. 客户端内「检查更新」入口
-- **入口位置**：侧边栏左下角显示当前版本（如 `v0.1.0`），点击即可打开更新弹窗；折叠状态下点击更新图标亦可打开。
+- **入口位置**：侧边栏左下角显示当前版本（取自 `package.json`，由 `scripts/bump-version.js` 统一维护），点击即可打开更新弹窗；折叠状态下点击更新图标亦可打开。
 - **更新流程**：
   - 打开弹窗自动检查最新版本与数字签名；
   - 发现新版本时显示新版本号、发布日期与更新日志；
