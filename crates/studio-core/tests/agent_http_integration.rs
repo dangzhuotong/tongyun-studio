@@ -205,3 +205,76 @@ fn test_agent_http_full_contract() {
     thread::sleep(Duration::from_millis(50));
     assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
 }
+
+#[test]
+fn api_requests_and_streams_share_real_transport() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(WorkspaceStore::new(dir.path().join("workspace.json")));
+    let services = Arc::new(ServiceManager::new());
+    let mut agent = start_agent_server(store, services, 0).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let fixture = thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut request = [0; 4096];
+            socket.read(&mut request).unwrap();
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\nContent-Type: application/json\r\n\r\n{\"ok\":true}").unwrap();
+        }
+    });
+    let input = serde_json::json!({"url":url,"method":"GET"}).to_string();
+    let (status, result) = http_req(
+        agent.port(),
+        "POST",
+        "/api/requests/run",
+        Some(&input),
+        None,
+    );
+    assert_eq!(status, 200);
+    assert_eq!(result["response"]["status"], 200);
+    assert!(result["response"]["latencyMs"].is_number());
+    let (_, started) = http_req(agent.port(), "POST", "/api/streams", Some(&input), None);
+    let id = started["id"].as_str().unwrap();
+    let start = std::time::Instant::now();
+    loop {
+        let (_, snapshot) = http_req(
+            agent.port(),
+            "GET",
+            &format!("/api/streams/{id}?after=0"),
+            None,
+            None,
+        );
+        if snapshot["snapshot"]["done"] == true {
+            assert!(snapshot["snapshot"]["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["kind"] == "response"));
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(3));
+        thread::sleep(Duration::from_millis(10));
+    }
+    let (bad, result) = http_req(
+        agent.port(),
+        "POST",
+        "/api/requests/run",
+        Some("{\"url\":\"file:///etc/hosts\"}"),
+        None,
+    );
+    assert_eq!(bad, 400);
+    assert_eq!(result["ok"], false);
+    let (bad, _) = http_req(
+        agent.port(),
+        "POST",
+        "/api/requests/run",
+        Some(&input),
+        Some("evil.example"),
+    );
+    assert_eq!(bad, 403);
+    fixture.join().unwrap();
+    agent.stop();
+}

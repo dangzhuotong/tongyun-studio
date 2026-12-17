@@ -11,7 +11,10 @@
     "check": "npm run version:check && npm run typecheck && npm test && npm run build",
     "tauri": "tauri",
     "bump": "node scripts/bump-version.js",
-    "version:check": "node scripts/bump-version.js --check"
+    "version:check": "node scripts/bump-version.js --check",
+    "api:test": "node scripts/api-test.mjs",
+    "api:transport": "cargo run --quiet -p studio-core --bin studio-api",
+    "api:test:integration": "node scripts/test-api-cli.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",
@@ -31,6 +34,7 @@
     "vitest": "^4.1.12",
     "@testing-library/react": "^16.2.0",
     "@testing-library/jest-dom": "^6.6.3",
-    "jsdom": "^26.0.0"
+    "jsdom": "^26.0.0",
+    "esbuild": "^0.28.2"
   }
 }

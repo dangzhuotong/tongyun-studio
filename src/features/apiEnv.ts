@@ -101,6 +101,19 @@ export function findMissingVars(inputs: string[], vars: Record<string, string>):
 }
 
 export function getJsonPath(data: unknown, path: string): { found: boolean; value: unknown } {
+  if (path.startsWith('/')) {
+    let current: unknown = data;
+    for (const raw of path.slice(1).split('/')) {
+      if (/~(?![01])/.test(raw)) return { found: false, value: undefined };
+      const key = raw.replace(/~1/g, '/').replace(/~0/g, '~');
+      if (Array.isArray(current)) {
+        if (!/^(0|[1-9]\d*)$/.test(key) || Number(key) >= current.length) return { found: false, value: undefined };
+        current = current[Number(key)];
+      } else if (isPlainObject(current) && Object.prototype.hasOwnProperty.call(current, key)) current = current[key];
+      else return { found: false, value: undefined };
+    }
+    return { found: true, value: current };
+  }
   const segments = path
     .split('.')
     .flatMap(seg => seg.split(/\[(\d*)\]/).filter(part => part !== ''))
@@ -127,10 +140,8 @@ export function getJsonPath(data: unknown, path: string): { found: boolean; valu
 
 export function readResponseHeader(response: HttpResponse, name: string): string | null {
   const wanted = name.trim().toLowerCase();
-  for (const [key, value] of response.headers) {
-    if (key.toLowerCase() === wanted) return value;
-  }
-  return null;
+  const values = response.headers.filter(([key]) => key.toLowerCase() === wanted);
+  return values.length === 1 ? values[0][1] : null;
 }
 
 export function describeValue(value: unknown): string {
@@ -140,7 +151,7 @@ export function describeValue(value: unknown): string {
   return String(value);
 }
 
-export type AssertionKind = 'status' | 'latency' | 'header' | 'json';
+export type AssertionKind = 'status' | 'latency' | 'header' | 'json' | 'body';
 
 export interface ApiAssertion {
   id: string;
@@ -164,10 +175,13 @@ const ASSERTION_LABEL: Record<AssertionKind, string> = {
   latency: '响应时延',
   header: '响应头',
   json: 'JSON 字段',
+  body: '正文包含',
 };
 
 export function assertionLabel(kind: AssertionKind, name: string, expected: string): string {
   switch (kind) {
+    case 'body':
+      return `正文包含 ${expected}`;
     case 'status':
       return `状态码等于 ${expected.trim() || '?'}`;
     case 'latency':
@@ -204,6 +218,10 @@ function evaluateAssertion(
 ): Omit<AssertionResult, 'id' | 'kind' | 'label'> {
   const expected = rule.expected.trim();
   switch (rule.kind) {
+    case 'body': {
+      const passed = response.body.includes(rule.expected);
+      return { passed, actual: passed ? '(包含)' : '(未包含)', reason: passed ? '正文包含期望文本' : '正文未包含期望文本' };
+    }
     case 'status': {
       const allowed = expected
         .split(/[,，\s]+/)
@@ -342,8 +360,8 @@ export function runExtractions(rules: ExtractRule[], response: HttpResponse): Ex
     const variable = rule.variable.trim();
     const path = rule.path.trim();
     const base = { id: rule.id, variable, source: rule.source, path };
-    if (!variable) {
-      results.push({ ...base, value: null, reason: '提取规则缺少目标变量名' });
+    if (!/^[A-Za-z_][\w.-]*$/.test(variable) || rules.filter(r => r.enabled && r.variable.trim() === variable).length > 1) {
+      results.push({ ...base, value: null, reason: !variable ? '提取规则缺少目标变量名' : '提取变量名无效或重复' });
       continue;
     }
     if (!path) {

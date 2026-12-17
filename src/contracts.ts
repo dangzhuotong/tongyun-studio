@@ -438,3 +438,10 @@ export interface DiagnosticReport {
   exportedAt: string;
 }
 
+
+export interface ApiTransportRequest {
+  method: string; url: string; headers: [string,string][]; body?: string;
+  protocol: 'http' | 'sse' | 'websocket'; timeoutMs: number;
+}
+export interface ApiStreamEvent { sequence: number; kind: string; data: string; event: string; id: string }
+export interface ApiStreamSnapshot { events: ApiStreamEvent[]; done: boolean; dropped: boolean }

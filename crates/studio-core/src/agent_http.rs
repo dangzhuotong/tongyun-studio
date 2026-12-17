@@ -474,6 +474,54 @@ fn route(req: &Request, store: &WorkspaceStore, services: &ServiceManager) -> (u
         );
     }
 
+    if method == "POST" && path == "/api/requests/run" {
+        let result = serde_json::from_slice::<crate::api_transport::ApiRequest>(&req.body)
+            .map_err(|e| e.to_string())
+            .and_then(crate::api_transport::http);
+        return match result {
+            Ok(response) => (200, json!({"ok":true,"response":response})),
+            Err(e) => (400, json!({"ok":false,"error":e})),
+        };
+    }
+    if method == "POST" && path == "/api/streams" {
+        let result = serde_json::from_slice::<crate::api_transport::ApiRequest>(&req.body)
+            .map_err(|e| e.to_string())
+            .and_then(crate::api_transport::start);
+        return match result {
+            Ok(id) => (200, json!({"ok":true,"id":id})),
+            Err(e) => (400, json!({"ok":false,"error":e})),
+        };
+    }
+    if let Some(rest) = path.strip_prefix("/api/streams/") {
+        let (id, action) = rest.split_once('/').unwrap_or((rest, ""));
+        let result = match (method, action) {
+            ("GET", "") => {
+                let after = req
+                    .path
+                    .split_once("?after=")
+                    .and_then(|(_, v)| v.parse().ok())
+                    .unwrap_or(0);
+                crate::api_transport::poll(id, after).map(|v| json!({"ok":true,"snapshot":v}))
+            }
+            ("POST", "stop") => crate::api_transport::stop(id).map(|_| json!({"ok":true})),
+            ("POST", "send") => serde_json::from_slice::<Value>(&req.body)
+                .map_err(|e| e.to_string())
+                .and_then(|v| {
+                    v.get("text")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                        .ok_or("text required".into())
+                })
+                .and_then(|text| crate::api_transport::send(id, text))
+                .map(|_| json!({"ok":true})),
+            _ => Err("Unknown stream action".into()),
+        };
+        return match result {
+            Ok(v) => (200, v),
+            Err(e) => (400, json!({"ok":false,"error":e})),
+        };
+    }
+
     if method == "GET" && path == "/api/projects" {
         let workspace = match store.load() {
             Ok(w) => w,
@@ -690,10 +738,18 @@ fn route(req: &Request, store: &WorkspaceStore, services: &ServiceManager) -> (u
                 .map(|v| v as u32);
             let restart_interval_secs = body_val
                 .as_ref()
-                .and_then(|v| v.get("restart_interval_secs").or_else(|| v.get("restartIntervalSecs")))
+                .and_then(|v| {
+                    v.get("restart_interval_secs")
+                        .or_else(|| v.get("restartIntervalSecs"))
+                })
                 .and_then(|v| v.as_u64());
 
-            let updated_project = match store.update_project_auto_restart(&id, auto_restart, max_restarts, restart_interval_secs) {
+            let updated_project = match store.update_project_auto_restart(
+                &id,
+                auto_restart,
+                max_restarts,
+                restart_interval_secs,
+            ) {
                 Ok(p) => p,
                 Err(e) => return (400, json!({"ok": false, "error": e})),
             };

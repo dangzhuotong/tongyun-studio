@@ -25,3 +25,8 @@
 scripts/sync-skills.sh 为脚手架遗留的 Coding 套装同步工具，lite/pro 来源、旧 tong-* 名称与当前 tongyun-* 技能目录可能不同。先检查脚本和来源，再决定是否使用；不能把文档中有命令当成已经同步成功。
 
 本轮仅更新引导，没有运行同步器、安装全局技能、复制商业技能正文或修改用户的全局配置。
+
+
+## API 测试入口（2026-11-26）
+
+项目内现有 `.agents/skills/studio-api-test/SKILL.md`，仅服务本仓 API 调试和回归；未复制到全局配置，也未安装第三方 Skill。实际 CLI、协议与验证方式见 [api-testing.md](api-testing.md)。此前“目录为空”是 2026-10-29 的历史记录，不能再作为当前安装状态。

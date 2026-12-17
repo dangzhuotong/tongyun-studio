@@ -35,7 +35,7 @@ Dev 面板继承的是运行契约，不是把 tongyun-dev 仓库嵌进来，也
 
 仍未接入：
 
-- 独立 CLI 与网页控制台 `:9099`（Studio 只把 tongyun-dev 的 `projects.toml` 当作只读登记来源，不挂载独立 CLI、不接管它的进程，也不提供 `:9099` 网页控制台）
+- Dev 通用 CLI 与网页控制台 `:9099`（Studio 只把 tongyun-dev 的 `projects.toml` 当作只读登记来源，不挂载独立 CLI、不接管它的进程，也不提供 `:9099` 网页控制台）
 - 跨产品的完整后端协议、共享数据库、Agent 调度
 - PTY、自动应答、向进程写入输入
 - 工作台重启后恢复跨进程托管（Studio 仅持久化日志供重启后回看，不恢复历史进程生命周期）
@@ -55,3 +55,10 @@ API、Database、Git、Agent 面板仍是 Studio 自己的本地能力，没有�
 ## 产品职责更正：开发现场与客户端唤醒
 
 Studio 是开发者和 Agent 操作项目的工作台，主区域保持文件、代码、Git、运行、接口、数据和交付；当前任务与 Agent 执行只是项目上下文。全局注册、任务池治理和各客户端排程不作为本产品主线。各 Agent 使用自身宿主的定时任务机制，醒来后遵守共享协议；脚本 runner 是可选兼容入口。Studio 的项目服务运行管理与 Agent 客户端定时唤醒是两回事。
+
+
+## API 传输与无界面测试（2026-11-26）
+
+`studio-core::api_transport` 为桌面、现有 Agent HTTP、`studio-api` 无界面传输程序提供同一组 HTTP/SSE/WebSocket 能力。前端 `apiRunner.ts` / `apiEnv.ts` 同时服务 API 面板和 `scripts/api-test.mjs`，共享输入预检、断言、整批提取及链式执行。新增 CLI 只调试 API，不承担 Dev 启停，也不自动连接 Hub。
+
+桌面通过原生 start/poll/send/stop 命令调用有界会话，HTTP 同样可取消；客户端离开时停止自身会话。Agent 使用现有 loopback 服务新增的 `/api/requests/run` 和 `/api/streams` 路径，保留原有 Host/Origin 检查。Postman v2.1 与 Bruno 先预览再保存，脚本不执行。不自动安装 Skill 或修改全局 Agent 配置。具体输入、限制、现存差距见 [API 调试与测试](api-testing.md)。

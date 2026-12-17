@@ -6870,3 +6870,9 @@ thead .row-action-col {
 .db-sidebar-pane .conn-flags {
   margin-left: auto;
 }
+
+.api-stream { padding: 12px; margin: 12px 0; border: 1px solid var(--border,rgba(255,255,255,.12)); border-radius: 8px; }
+.api-stream-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 12px; }
+.api-stream-controls input { max-width: 280px; }
+.api-stream-events { max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.api-import-preview { max-height: 260px; overflow: auto; white-space: pre-wrap; }

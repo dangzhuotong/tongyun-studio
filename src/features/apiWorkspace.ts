@@ -1,3 +1,4 @@
+import type { ApiAssertion, ExtractRule } from './apiEnv';
 /** API 工作台的纯解析与序列化逻辑：.http/.rest 双协议读写、cURL 导入、JSON 用例集。 */
 
 export interface WorkspaceField {
@@ -5,6 +6,8 @@ export interface WorkspaceField {
   key: string;
   value: string;
   enabled: boolean;
+  /** Query rows parsed from a URL preserve their original percent encoding. */
+  encoded?: boolean;
 }
 
 export type WorkspaceAuth =
@@ -22,6 +25,9 @@ export interface WorkspaceRequest {
   headers: WorkspaceField[];
   auth: WorkspaceAuth;
   body: string;
+  protocol?: 'http' | 'sse' | 'websocket';
+  assertions?: ApiAssertion[];
+  extractRules?: ExtractRule[];
   /** .http 文件内定位，用于写回 */
   line?: number;
   blockStart?: number;
@@ -294,6 +300,7 @@ export function splitUrlQuery(rawUrl: string): { base: string; params: Workspace
       key: eq < 0 ? pair : pair.slice(0, eq),
       value: eq < 0 ? '' : pair.slice(eq + 1),
       enabled: true,
+      encoded: true,
     });
   }
   return { base, params };
@@ -333,7 +340,7 @@ export function extractAuth(headers: WorkspaceField[]): { headers: WorkspaceFiel
 
 function decodeBasic(encoded: string): { username: string; password: string } | null {
   try {
-    const decoded = atob(encoded);
+    const decoded = new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(encoded), c => c.charCodeAt(0)));
     const colon = decoded.indexOf(':');
     if (colon < 0) return null;
     return { username: decoded.slice(0, colon), password: decoded.slice(colon + 1) };
@@ -350,7 +357,7 @@ export function authToHeader(auth: WorkspaceAuth): { key: string; value: string 
     const raw = `${auth.username}:${auth.password}`;
     let encoded = '';
     try {
-      encoded = btoa(raw);
+      encoded = btoa(String.fromCharCode(...new TextEncoder().encode(raw)));
     } catch {
       encoded = '';
     }

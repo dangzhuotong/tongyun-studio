@@ -386,3 +386,36 @@ describe('ApiPanel 多语言代码生成', () => {
     ).toBeInTheDocument();
   });
 });
+
+it('preserves imported query encoding and safely encodes edited imported values',async()=>{
+ render(<ApiPanel project={mockProject} inspection={mockInspection}/>);
+ fireEvent.click(screen.getByRole('button',{name:/导入 cURL/}));
+ const input=screen.getByPlaceholderText(/curl/);
+ fireEvent.change(input,{target:{value:"curl 'http://example.test/search?q=a%2Fb'"}});
+ // The existing import modal's confirmation is the primary import button.
+ fireEvent.click(screen.getByRole('button',{name:'解析并导入'}));
+ await clickSend();expect(lastSentUrl()).toContain('q=a%2Fb');expect(lastSentUrl()).not.toContain('%252F');
+ fireEvent.change(screen.getByDisplayValue('a%2Fb'),{target:{value:'c&d'}});
+ await clickSend();expect(lastSentUrl()).toContain('q=c%26d');
+});
+
+it('keeps extracted variables in the environment captured at send time',async()=>{
+ render(<ApiPanel project={mockProject} inspection={mockInspection}/>);
+ await loadProjectEnv();fireEvent.change(envSelect(),{target:{value:'Staging'}});
+ await addExtractRule('scopedToken','data.token');await clickSend();
+ fireEvent.change(urlInput(),{target:{value:'http://example.test/{{scopedToken}}'}});
+ expect(sendButton()).not.toBeDisabled();
+ fireEvent.change(envSelect(),{target:{value:'Development'}});
+ expect(sendButton()).toBeDisabled();expect(screen.getByRole('alert')).toHaveTextContent('scopedToken');
+});
+
+it('cancelled HTTP responses never publish results or extracted variables',async()=>{
+ let resolve!:(value:HttpResponse)=>void;
+ vi.mocked(bridge.sendHttpRequest).mockImplementationOnce(()=>new Promise(r=>{resolve=r;}));
+ render(<ApiPanel project={mockProject} inspection={mockInspection}/>);
+ await addExtractRule('cancelledToken','data.token');await clickSend();
+ fireEvent.click(screen.getByRole('button',{name:'取消请求'}));resolve(defaultResponse);
+ await waitFor(()=>expect(screen.queryByText('200 OK')).not.toBeInTheDocument());
+ fireEvent.change(urlInput(),{target:{value:'http://example.test/{{cancelledToken}}'}});
+ expect(sendButton()).toBeDisabled();
+});

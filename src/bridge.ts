@@ -39,7 +39,23 @@ export const gitStashApply = (id: string, index: number) => native<string>('git_
 export const gitStashPop = (id: string, index: number) => native<string>('git_stash_pop', { id, index });
 export const gitStashDrop = (id: string, index: number) => native<string>('git_stash_drop', { id, index });
 export const executeProjectScript = (id: string, command: string) => native<ExecutionResult>('execute_project_script', { id, command });
-export const sendHttpRequest = (method: string, url: string, headers: [string, string][], body?: string) => native<HttpResponse>('send_http_request', { method, url, headers, body: body ?? null });
+export async function sendHttpRequest(method: string, url: string, headers: [string,string][], body?: string, signal?: AbortSignal): Promise<HttpResponse> {
+  const id = await startApiStream({method,url,headers,body,protocol:'http',timeoutMs:15000});
+  let after = 0;
+  try {
+    while (!signal?.aborted) {
+      const snapshot = await pollApiStream(id,after);
+      for (const event of snapshot.events) {
+        after = event.sequence;
+        if (event.kind === 'response') return JSON.parse(event.data) as HttpResponse;
+        if (event.kind === 'error') throw new Error(event.data);
+      }
+      if (snapshot.done) throw new Error('请求已停止');
+      await new Promise(resolve => setTimeout(resolve,100));
+    }
+    throw new Error('请求已取消');
+  } finally { await stopApiStream(id).catch(() => {}); }
+}
 export const executeSqlQuery = (id: string, dbPath: string, sql: string) => native<SqlQueryResult>('execute_sql_query', { id, dbPath, sql });
 export const getDbTables = (id: string, dbPath: string) => native<DbTableInfo[]>('get_db_tables', { id, dbPath });
 export const getTableColumns = (id: string, dbPath: string, tableName: string) => native<DbColumnInfo[]>('get_table_columns', { id, dbPath, tableName });
@@ -105,3 +121,8 @@ export const exportDiagnostics = (destinationPath?: string) => native<Diagnostic
 export function getInitialAgentSession(projectId: string | null = null): AgentSessionState {
   return { projectId, connectionStatus: 'not_connected', agentName: null, model: null, mode: null, activeGoal: null, plan: null, actions: [], tokensConsumed: null, filesTouched: null, lastHeartbeat: null };
 }
+
+export const startApiStream = (request: import('./contracts').ApiTransportRequest) => native<string>('start_api_stream', { request });
+export const pollApiStream = (id: string, after: number) => native<import('./contracts').ApiStreamSnapshot>('poll_api_stream', { id, after });
+export const stopApiStream = (id: string) => native<void>('stop_api_stream', { id });
+export const sendApiStreamMessage = (id: string, text: string) => native<void>('send_api_stream_message', { id, text });

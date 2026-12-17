@@ -1,4 +1,7 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { evaluateTestResponse, validateTestRequest } from './apiRunner';
+import ApiStream from './ApiStream';
+import CollectionImport from './CollectionImport';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type { Project, ProjectInspection, HttpResponse, AgentSessionState } from '../contracts';
 import {
   sendHttpRequest,
@@ -32,8 +35,6 @@ import {
   loadEnvFiles,
   substitute,
   findMissingVars,
-  runAssertions,
-  runExtractions,
   type ApiAssertion,
   type AssertionKind,
   type AssertionResult,
@@ -74,7 +75,7 @@ import {
   Zap,
 } from '../components/Icons';
 
-type HttpMethod = 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH' | 'HEAD';
+type HttpMethod = 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH' | 'HEAD' | 'OPTIONS';
 
 interface ParamRow {
   id: string;
@@ -82,6 +83,8 @@ interface ParamRow {
   value: string;
   enabled: boolean;
   runtime?: boolean;
+  scope?: string;
+  encoded?: boolean;
 }
 
 interface RequestHistoryItem {
@@ -145,6 +148,7 @@ interface RequestTab {
   basicUser: string;
   basicPass: string;
   body: string;
+  protocol: 'http' | 'sse' | 'websocket';
   response: HttpResponse | null;
   sending: boolean;
   /** 编辑器子页（Params/Headers/Auth/Body/断言/提取），逐 Tab 独立，避免串台 */
@@ -171,6 +175,9 @@ interface RequestTab {
 }
 
 const EDITABLE_FIELDS = [
+  'assertions',
+  'extractRules',
+  'protocol',
   'method',
   'url',
   'params',
@@ -213,6 +220,7 @@ function newRequestTab(patch: Partial<RequestTab> = {}): RequestTab {
     basicUser: '',
     basicPass: '',
     body: '',
+    protocol: 'http',
     response: null,
     sending: false,
     section: 'params',
@@ -255,6 +263,9 @@ function tabToWorkspaceRequest(tab: RequestTab): WorkspaceRequest {
     headers: tab.headers,
     auth,
     body: tab.body,
+    protocol: tab.protocol,
+    assertions: tab.assertions,
+    extractRules: tab.extractRules,
     line: tab.sourceLine,
     blockStart: tab.blockStart,
     blockEnd: tab.blockEnd,
@@ -273,6 +284,9 @@ function requestToTabPatch(req: WorkspaceRequest, sourceFile?: string): Partial<
     headers: req.headers,
     ...authToTabFields(req.auth),
     body: req.body,
+    protocol: req.protocol ?? 'http',
+    ...(req.assertions ? { assertions: req.assertions } : {}),
+    ...(req.extractRules ? { extractRules: req.extractRules } : {}),
     response: null,
     sending: false,
     httpId: req.id,
@@ -288,6 +302,7 @@ function requestToTabPatch(req: WorkspaceRequest, sourceFile?: string): Partial<
 
 function curlToTabPatch(parsed: ParsedCurl, httpMethod: string): Partial<RequestTab> {
   return {
+    protocol: 'http',
     method: httpMethod as HttpMethod,
     url: parsed.url,
     params: parsed.params,
@@ -317,6 +332,9 @@ export default function ApiPanel({
   onRefresh?: () => void;
   onNotify?: (msg: string) => void;
 }) {
+  const pending = useRef(new Map<string, AbortController>());
+  const projectGeneration = useRef(0);
+  useEffect(() => { projectGeneration.current++; return () => { projectGeneration.current++; for (const controller of pending.current.values()) controller.abort(); pending.current.clear(); }; }, [project?.id]);
   const [tabs, setTabs] = useState<RequestTab[]>(() => [newRequestTab()]);
   const [activeTabId, setActiveTabId] = useState('');
   const active = tabs.find(t => t.id === activeTabId) ?? tabs[0];
@@ -415,6 +433,8 @@ export default function ApiPanel({
     if (requestSignature(target) !== target.baseline) {
       if (!window.confirm(`「${target.name}」有未保存的修改，确定关闭该 Tab 吗？`)) return;
     }
+    pending.current.get(id)?.abort();
+    pending.current.delete(id);
     const index = tabs.findIndex(t => t.id === id);
     const next = tabs.filter(t => t.id !== id);
     if (next.length === 0) {
@@ -464,6 +484,9 @@ export default function ApiPanel({
   useEffect(() => {
     setHttpTrees({});
     setExpandedFiles({});
+    setEnvVars([]);
+    setEnvPresets([]);
+    setHistory([]);
   }, [project?.id]);
 
   const agentHttpActions = (session?.actions ?? []).filter(a => a.kind === 'http');
@@ -481,7 +504,7 @@ export default function ApiPanel({
     }
     const runtime: Record<string, string> = {};
     for (const ev of envVars) {
-      if (ev.runtime && ev.enabled && ev.key.trim()) runtime[ev.key.trim()] = ev.value;
+      if (ev.runtime && ev.scope === tab.envName && ev.enabled && ev.key.trim()) runtime[ev.key.trim()] = ev.value;
     }
     return { ...(presetFor(tab.envName)?.vars ?? {}), ...manual, ...runtime };
   };
@@ -494,6 +517,8 @@ export default function ApiPanel({
         ...tab.params.filter(p => p.enabled && p.key.trim()).map(p => p.value),
         ...tab.headers.filter(h => h.enabled && h.key.trim()).map(h => h.value),
         tab.authType === 'bearer' ? tab.bearerToken : '',
+        tab.authType === 'basic' ? tab.basicUser : '',
+        tab.authType === 'basic' ? tab.basicPass : '',
         tab.method !== 'GET' && tab.method !== 'HEAD' ? tab.body : '',
       ],
       vars,
@@ -506,8 +531,8 @@ export default function ApiPanel({
 
   // 弹窗视图：当前 Tab 手动行 + 会话运行时池（同名时运行时行展示并可编辑）
   const envModalRows: ParamRow[] = [
-    ...active.envVars.filter(m => !envVars.some(r => r.runtime && r.key.trim() === m.key.trim())),
-    ...envVars,
+    ...active.envVars.filter(m => !envVars.some(r => r.runtime && r.scope === active.envName && r.key.trim() === m.key.trim())),
+    ...envVars.filter(r => r.scope === active.envName),
   ];
 
   /** 弹窗行编辑：优先命中运行时池行，否则落到当前 Tab 的手动行 */
@@ -529,12 +554,19 @@ export default function ApiPanel({
     let raw = substitute(tab.url.trim(), vars).text;
     const activeParams = tab.params.filter(p => p.enabled && p.key.trim());
     if (activeParams.length > 0) {
-      const searchParams = new URLSearchParams();
-      for (const p of activeParams) {
-        searchParams.append(p.key.trim(), substitute(p.value.trim(), vars).text);
-      }
-      const delimiter = raw.includes('?') ? '&' : '?';
-      raw += `${delimiter}${searchParams.toString()}`;
+      const pairs = activeParams.map(p => {
+        const value = substitute(p.value.trim(), vars).text;
+        if (p.encoded) {
+          // Keep imported escapes; encode only newly substituted variable values.
+          const encodeVars = (text: string) => text.replace(/\{\{\s*([A-Za-z_][\w.-]*)\s*\}\}/g, (_, key: string) => encodeURIComponent(vars[key] ?? ''));
+          return `${encodeVars(p.key)}=${encodeVars(p.value)}`;
+        }
+        return `${encodeURIComponent(p.key.trim())}=${encodeURIComponent(value)}`;
+      });
+      const hash = raw.indexOf('#');
+      const fragment = hash < 0 ? '' : raw.slice(hash);
+      if (hash >= 0) raw = raw.slice(0, hash);
+      raw += `${raw.includes('?') ? '&' : '?'}${pairs.join('&')}${fragment}`;
     }
     return raw;
   };
@@ -542,13 +574,13 @@ export default function ApiPanel({
   const buildResolvedRequest = (tab: RequestTab): CodegenRequest => {
     const vars = varsForTab(tab);
     const activeHeaders: [string, string][] = tab.headers
-      .filter(h => h.enabled && h.key.trim())
+      .filter(h => h.enabled && h.key.trim() && (tab.authType === 'none' || h.key.trim().toLowerCase() !== 'authorization'))
       .map(h => [h.key.trim(), substitute(h.value.trim(), vars).text]);
 
     if (tab.authType === 'bearer' && tab.bearerToken.trim()) {
       activeHeaders.push(['Authorization', `Bearer ${substitute(tab.bearerToken.trim(), vars).text}`]);
     } else if (tab.authType === 'basic' && (tab.basicUser || tab.basicPass)) {
-      const credentials = btoa(`${tab.basicUser}:${tab.basicPass}`);
+      const credentials = btoa(String.fromCharCode(...new TextEncoder().encode(`${substitute(tab.basicUser, vars).text}:${substitute(tab.basicPass, vars).text}`)));
       activeHeaders.push(['Authorization', `Basic ${credentials}`]);
     }
 
@@ -613,19 +645,20 @@ export default function ApiPanel({
   };
 
   /** 提取值进会话共享运行时池：链式引用跨 Tab 可用，但不回写各 Tab 的手动行 */
-  const applyExtractedVars = (results: ExtractionResult[]) => {
+  const applyExtractedVars = (results: ExtractionResult[], scope: string) => {
     const updates = results.filter(r => r.value !== null);
     if (updates.length === 0) return;
     setEnvVars(prev => {
       const next = [...prev];
       for (const update of updates) {
-        const index = next.findIndex(item => item.key.trim() === update.variable);
+        const index = next.findIndex(item => item.key.trim() === update.variable && item.scope === scope);
         if (index >= 0) {
           next[index] = {
             ...next[index],
             value: update.value as string,
             enabled: true,
             runtime: true,
+            scope,
           };
         } else {
           next.push({
@@ -634,6 +667,7 @@ export default function ApiPanel({
             value: update.value as string,
             enabled: true,
             runtime: true,
+            scope,
           });
         }
       }
@@ -661,7 +695,14 @@ export default function ApiPanel({
     val: any,
   ) => {
     const updater = (list: ParamRow[]) =>
-      list.map(item => (item.id === id ? { ...item, [field]: val } : item));
+      list.map(item => {
+        if (item.id !== id) return item;
+        if (type === 'params' && item.encoded && field !== 'enabled') {
+          const decode = (raw: string) => { try { return decodeURIComponent(raw.replace(/\+/g, ' ')); } catch { return raw; } };
+          return { ...item, key: decode(item.key), value: decode(item.value), [field]: val, encoded: false };
+        }
+        return { ...item, [field]: val };
+      });
     if (type === 'params') setParams(updater);
     else if (type === 'headers') setHeaders(updater);
     else setTabEnvVars(updater);
@@ -678,6 +719,9 @@ export default function ApiPanel({
     }
 
     const tabId = tab.id;
+    const generation = projectGeneration.current;
+    const controller = new AbortController();
+    pending.current.set(tabId, controller);
     const startPatch = (prev: RequestTab): Partial<RequestTab> => ({
       ...prev,
       sending: true,
@@ -688,16 +732,20 @@ export default function ApiPanel({
     patchTab(tabId, startPatch);
     try {
       const request = buildResolvedRequest(tab);
+      validateTestRequest({ ...request, assertions: tab.assertions, extractRules: tab.extractRules });
       const res = await sendHttpRequest(
         request.method,
         request.url,
         request.headers,
         request.body,
+        controller.signal,
       );
+      if (generation !== projectGeneration.current || controller.signal.aborted) return;
 
-      const assertionRun = runAssertions(tab.assertions, res);
-      const extractionRun = runExtractions(tab.extractRules, res);
-      applyExtractedVars(extractionRun);
+      const evaluation = evaluateTestResponse(tab, res);
+      const assertionRun = evaluation.assertions;
+      const extractionRun = evaluation.extractions;
+      if (Object.keys(evaluation.extractedVariables).length) applyExtractedVars(extractionRun, tab.envName);
 
       const recordedCurl = generateRequestCode('curl', request);
 
@@ -734,6 +782,7 @@ export default function ApiPanel({
             : '，断言全部通过';
       onNotify?.(`HTTP ${res.status} ${res.statusText} (${res.latencyMs}ms)${verdict}${suffix}`);
     } catch (err) {
+      if (generation !== projectGeneration.current || controller.signal.aborted) return;
       patchTab(tabId, prev => ({
         ...prev,
         sending: false,
@@ -747,8 +796,8 @@ export default function ApiPanel({
         assertionResults: [],
         extractResults: [],
       }));
-      onNotify?.(`请求失败：${err}`);
-    }
+      if (generation === projectGeneration.current) onNotify?.(`请求失败：${err}`);
+    } finally { if (pending.current.get(tabId) === controller) pending.current.delete(tabId); }
   };
 
   const readTree = async (relPath: string, silent = false) => {
@@ -810,6 +859,7 @@ export default function ApiPanel({
   };
 
   const writeBackActive = async () => {
+    if (active.protocol !== 'http') { onNotify?.('流式请求请存入 JSON 用例集，.http 不保存流协议'); return; }
     const sourceFile = active.sourceFile;
     if (!project || !sourceFile) return;
     setWritingBack(true);
@@ -866,14 +916,17 @@ export default function ApiPanel({
     }
   };
 
-  const persistCollection = async (nextFile: CollectionFile, msg: string) => {
+  const persistCollection = async (nextFile: CollectionFile, msg: string, rethrow = false) => {
+    const generation = projectGeneration.current;
     if (!project) return;
     try {
       await writeProjectFile(project.id, COLLECTION_PATH, serializeCollection(nextFile));
+      if (generation !== projectGeneration.current) return;
       setCollection(nextFile);
       onNotify?.(msg);
     } catch (err) {
       onNotify?.(`保存用例集失败：${err}`);
+      if (rethrow) throw err;
     }
   };
 
@@ -1061,6 +1114,7 @@ export default function ApiPanel({
     });
 
   const handleSaveHttp = async () => {
+    if (active.protocol !== 'http') { onNotify?.('流式请求请存入 JSON 用例集'); return; }
     if (!project) return;
     const targetPath = saveHttpFilePath.trim() || 'requests.http';
     const snippet = generateHttpSnippet(saveHttpTitle);
@@ -1114,7 +1168,7 @@ export default function ApiPanel({
             <Copy size={12} />
             复制 cURL
           </button>
-          <button className="secondary-button-sm" onClick={() => setShowSaveHttpModal(true)} disabled={!url.trim()}>
+          <button className="secondary-button-sm" onClick={() => setShowSaveHttpModal(true)} disabled={!url.trim() || active.protocol !== 'http'}>
             <FileCode size={12} />
             保存为 .http
           </button>
@@ -1286,7 +1340,11 @@ export default function ApiPanel({
                 {dirty && <span className="tab-dirty-hint">未保存的修改</span>}
               </div>
 
-              <form onSubmit={handleSend} className="api-url-bar">
+              <CollectionImport key={project?.id} onImport={file => persistCollection({ version: 1, nodes: [...collection.nodes, ...file.nodes] }, '集合已导入', true)} />
+              <label>协议 <select aria-label="请求协议" disabled={sending} value={active.protocol} onChange={e => patchTab(active.id, { protocol: e.target.value as RequestTab['protocol'] })}>
+                <option value="http">HTTP</option><option value="sse">SSE</option><option value="websocket">WebSocket</option>
+              </select></label>
+              <form onSubmit={e => active.protocol === 'http' ? void handleSend(e) : e.preventDefault()} className="api-url-bar">
                 <select
                   className={`method-select method-${method.toLowerCase()}`}
                   aria-label="请求方法"
@@ -1298,7 +1356,7 @@ export default function ApiPanel({
                   <option value="PUT">PUT</option>
                   <option value="DELETE">DELETE</option>
                   <option value="PATCH">PATCH</option>
-                  <option value="HEAD">HEAD</option>
+                  <option value="HEAD">HEAD</option><option value="OPTIONS">OPTIONS</option>
                 </select>
 
                 <input
@@ -1313,7 +1371,7 @@ export default function ApiPanel({
                 <button
                   type="submit"
                   className="primary-button"
-                  disabled={sending || !url.trim() || missingVars.length > 0}
+                  disabled={active.protocol !== 'http' || sending || !url.trim() || missingVars.length > 0}
                   title={
                     missingVars.length > 0
                       ? `变量未解析：${missingVars.map(v => `{{${v}}}`).join('、')}`
@@ -1327,8 +1385,13 @@ export default function ApiPanel({
                   )}
                   <span>{sending ? '发送中…' : '发送'}</span>
                 </button>
+                {sending && <button type="button" onClick={() => { pending.current.get(active.id)?.abort(); patchTab(active.id, { sending: false }); }}>取消请求</button>}
               </form>
 
+              {active.protocol !== 'http' && <ApiStream key={`${project?.id}:${active.id}:${active.protocol}`} protocol={active.protocol} request={() => {
+                if (missingVarsFor(active).length) throw new Error('请先补齐环境变量');
+                return buildResolvedRequest(active);
+              }} />}
               {/* Sub-tabs: Params, Headers, Auth, Body */}
               <div className="api-config-area">
                 <div className="sub-tabs">
@@ -1636,7 +1699,7 @@ export default function ApiPanel({
                             <option value="status">状态码</option>
                             <option value="latency">时延上限 (ms)</option>
                             <option value="header">响应头</option>
-                            <option value="json">JSON 字段</option>
+                            <option value="json">JSON 字段</option><option value="body">正文包含</option>
                           </select>
                           <input
                             placeholder={
@@ -1647,7 +1710,7 @@ export default function ApiPanel({
                                   : '无需填写'
                             }
                             value={rule.name}
-                            disabled={rule.kind === 'status' || rule.kind === 'latency'}
+                            disabled={rule.kind === 'status' || rule.kind === 'latency' || rule.kind === 'body'}
                             onChange={e => patchAssertion(rule.id, { name: e.target.value })}
                           />
                           <input
@@ -1687,6 +1750,7 @@ export default function ApiPanel({
                         <Plus size={12} /> JSON 字段
                       </button>
                     </div>
+                    <button type="button" className="text-button-sm" onClick={() => addAssertion('body')}>添加正文包含断言</button>
                     <p className="rule-hint">
                       发送后按启用的规则自动判定，结果显示在响应区；期望值留空表示只判断存在。
                     </p>

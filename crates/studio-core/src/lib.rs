@@ -1,4 +1,5 @@
 //! Local workspace persistence, full-featured workbench operations, and project inspection.
+pub mod api_transport;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -562,6 +563,7 @@ pub struct HttpResponse {
     pub status_text: String,
     pub headers: Vec<(String, String)>,
     pub body: String,
+    #[serde(rename = "latencyMs")]
     pub elapsed_ms: u64,
 }
 
@@ -1802,90 +1804,8 @@ pub fn execute_project_script(project: &Project, command: &str) -> Result<Execut
     })
 }
 
-pub fn send_http_request(
-    method: &str,
-    url: &str,
-    headers: &[(&str, &str)],
-    body: Option<&str>,
-) -> Result<HttpResponse> {
-    let start = Instant::now();
-    #[cfg(windows)]
-    let mut cmd = Command::new("curl");
-    #[cfg(not(windows))]
-    let mut cmd = Command::new("/usr/bin/curl");
-    cmd.args(["-s", "-i", "-X", method, "--max-time", "15", url]);
-    for (k, v) in headers {
-        cmd.args(["-H", &format!("{k}: {v}")]);
-    }
-    let body_file = if let Some(b) = body {
-        if !b.trim().is_empty() {
-            let mut f = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
-            f.write_all(b.as_bytes()).map_err(|e| e.to_string())?;
-            cmd.arg("--data-binary")
-                .arg(format!("@{}", f.path().to_string_lossy()));
-            Some(f)
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-
-    let output = run_bounded(&mut cmd, Duration::from_secs(16))?;
-    drop(body_file);
-
-    let raw = output.stdout;
-    let elapsed_ms = start.elapsed().as_millis() as u64;
-
-    // Parse HTTP response header and body
-    let mut split_idx = None;
-    for i in 0..raw.len().saturating_sub(3) {
-        if &raw[i..i + 4] == b"\r\n\r\n" {
-            split_idx = Some((i, i + 4));
-            break;
-        } else if i < raw.len().saturating_sub(1) && &raw[i..i + 2] == b"\n\n" {
-            split_idx = Some((i, i + 2));
-            break;
-        }
-    }
-
-    let (header_bytes, body_bytes) = match split_idx {
-        Some((h_end, b_start)) => (&raw[..h_end], &raw[b_start..]),
-        None => (raw.as_slice(), [].as_slice()),
-    };
-
-    let header_str = String::from_utf8_lossy(header_bytes);
-    let mut lines = header_str.lines();
-    let first_line = lines.next().unwrap_or("HTTP/1.1 0 Unknown");
-    let mut status = 0u16;
-    let mut status_text = "Unknown".to_string();
-
-    let parts: Vec<&str> = first_line.split_whitespace().collect();
-    if parts.len() >= 2 {
-        if let Ok(code) = parts[1].parse::<u16>() {
-            status = code;
-        }
-        if parts.len() >= 3 {
-            status_text = parts[2..].join(" ");
-        }
-    }
-
-    let mut parsed_headers = Vec::new();
-    for line in lines {
-        if let Some((k, v)) = line.split_once(':') {
-            parsed_headers.push((k.trim().to_string(), v.trim().to_string()));
-        }
-    }
-
-    let body_str = String::from_utf8_lossy(body_bytes).to_string();
-
-    Ok(HttpResponse {
-        status,
-        status_text,
-        headers: parsed_headers,
-        body: body_str,
-        elapsed_ms,
-    })
+pub fn send_http_request(method: &str, url: &str, headers: &[(&str, &str)], body: Option<&str>) -> Result<HttpResponse> {
+    api_transport::http(api_transport::ApiRequest { method: method.into(), url: url.into(), headers: headers.iter().map(|(k,v)| (k.to_string(),v.to_string())).collect(), body: body.map(str::to_string), ..Default::default() })
 }
 
 pub(crate) const SQL_MAX_ROWS: usize = 1_000;

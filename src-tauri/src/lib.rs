@@ -346,17 +346,41 @@ fn execute_project_script(
 }
 
 #[tauri::command]
-fn send_http_request(
+fn start_api_stream(request: studio_core::api_transport::ApiRequest) -> Result<String, String> {
+    studio_core::api_transport::start(request)
+}
+#[tauri::command]
+fn poll_api_stream(
+    id: String,
+    after: u64,
+) -> Result<studio_core::api_transport::StreamSnapshot, String> {
+    studio_core::api_transport::poll(&id, after)
+}
+#[tauri::command]
+fn stop_api_stream(id: String) -> Result<(), String> {
+    studio_core::api_transport::stop(&id)
+}
+#[tauri::command]
+fn send_api_stream_message(id: String, text: String) -> Result<(), String> {
+    studio_core::api_transport::send(&id, text)
+}
+
+#[tauri::command]
+async fn send_http_request(
     method: String,
     url: String,
     headers: Vec<(String, String)>,
     body: Option<String>,
 ) -> Result<HttpResponse, String> {
-    let header_refs: Vec<(&str, &str)> = headers
-        .iter()
-        .map(|(k, v)| (k.as_str(), v.as_str()))
-        .collect();
-    studio_core::send_http_request(&method, &url, &header_refs, body.as_deref())
+    tauri::async_runtime::spawn_blocking(move || {
+        let header_refs: Vec<(&str, &str)> = headers
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        studio_core::send_http_request(&method, &url, &header_refs, body.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -430,7 +454,9 @@ fn plan_row_change(
 }
 
 #[tauri::command]
-fn db_list_connections(state: tauri::State<'_, AppState>) -> Result<Vec<DbConnectionSummary>, String> {
+fn db_list_connections(
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<DbConnectionSummary>, String> {
     state.connections.list()
 }
 
@@ -459,7 +485,10 @@ fn db_test_connection(
 }
 
 #[tauri::command]
-fn db_list_tables(state: tauri::State<'_, AppState>, id: String) -> Result<Vec<DbTableInfo>, String> {
+fn db_list_tables(
+    state: tauri::State<'_, AppState>,
+    id: String,
+) -> Result<Vec<DbTableInfo>, String> {
     studio_core::connections::list_tables(&state.connections, &id)
 }
 
@@ -668,7 +697,9 @@ fn dev_project_log_tail(
     id: String,
     lines: Option<u32>,
 ) -> Result<Option<String>, String> {
-    state.services.project_log_tail(&id, lines.unwrap_or(200) as usize)
+    state
+        .services
+        .project_log_tail(&id, lines.unwrap_or(200) as usize)
 }
 
 #[tauri::command]
@@ -798,6 +829,10 @@ pub fn run() {
             git_stash_drop,
             execute_project_script,
             send_http_request,
+            start_api_stream,
+            poll_api_stream,
+            stop_api_stream,
+            send_api_stream_message,
             execute_sql_query,
             get_db_tables,
             get_table_columns,
